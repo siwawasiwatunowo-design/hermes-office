@@ -1,0 +1,262 @@
+﻿<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Daybook Virtual Office - Hermes Team</title>
+<style>
+  :root {
+    --bg: #0f172a; --panel: #1e293b; --border: #334155;
+    --text: #f8fafc; --muted: #94a3b8; --builder: #38bdf8; --reviewer: #f472b6; --accent: #22c55e;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; font-family: 'Segoe UI', system-ui, sans-serif; }
+  body { background: var(--bg); color: var(--text); display: flex; flex-direction: column; height: 100vh; overflow: hidden; }
+  header {
+    background: var(--panel); border-bottom: 1px solid var(--border); padding: 12px 20px;
+    display: flex; justify-content: space-between; align-items: center;
+  }
+  .title { font-size: 16px; font-weight: 700; display: flex; align-items: center; gap: 10px; }
+  .badge { background: rgba(34,197,94,0.15); color: var(--accent); border: 1px solid rgba(34,197,94,0.4); padding: 3px 10px; border-radius: 999px; font-size: 12px; }
+  .controls { display: flex; gap: 10px; align-items: center; }
+  button {
+    background: #2563eb; color: white; border: none; padding: 7px 14px; border-radius: 6px;
+    font-size: 13px; font-weight: 600; cursor: pointer; transition: 0.15s;
+  }
+  button:hover { background: #1d4ed8; }
+  button.secondary { background: #334155; }
+  button.secondary:hover { background: #475569; }
+  main { display: grid; grid-template-columns: 1.4fr 1fr; gap: 16px; padding: 16px; flex: 1; overflow: hidden; }
+  .card {
+    background: var(--panel); border: 1px solid var(--border); border-radius: 12px;
+    display: flex; flex-direction: column; overflow: hidden;
+  }
+  .card-header { padding: 10px 14px; border-bottom: 1px solid var(--border); font-size: 13px; font-weight: 600; color: var(--muted); display: flex; justify-content: space-between; }
+  canvas { width: 100%; height: 100%; display: block; background: #131c31; }
+  .board-content { padding: 14px; overflow-y: auto; display: flex; flex-direction: column; gap: 14px; font-size: 13px; line-height: 1.5; }
+  .agent-status { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .status-box { background: #0f172a; border: 1px solid var(--border); border-radius: 8px; padding: 10px; }
+  .status-box h4 { font-size: 12px; margin-bottom: 4px; display: flex; align-items: center; gap: 6px; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+  pre {
+    background: #0f172a; border: 1px solid var(--border); border-radius: 8px; padding: 12px;
+    white-space: pre-wrap; font-family: 'Cascadia Code', Consolas, monospace; font-size: 12px; color: #e2e8f0; flex: 1; overflow-y: auto;
+  }
+  .sim-bar { padding: 8px 14px; background: #0f172a; border-top: 1px solid var(--border); display: flex; gap: 8px; flex-wrap: wrap; align-items: center; font-size: 12px; color: var(--muted); }
+</style>
+</head>
+<body>
+<header>
+  <div class="title">
+    <span>🏢 Daybook Virtual Office</span>
+    <span class="badge" id="syncBadge">🟢 GitHub Live Sync (Auto-Refresh 5 dtk)</span>
+  </div>
+  <div class="controls">
+    <button onclick="fetchGithub()">🔄 Refresh Sekarang</button>
+  </div>
+</header>
+
+<main>
+  <div class="card">
+    <div class="card-header">
+      <span>DENAH KANTOR TIM (LIVE SIMULATION)</span>
+      <span id="clockText">--:--:--</span>
+    </div>
+    <canvas id="officeCanvas" width="760" height="480"></canvas>
+    <div class="sim-bar">
+      <span>Tes Gerakan Karakter:</span>
+      <button class="secondary" onclick="setSim('BUILDER','CODING','Ngoding Daybook.Backend...')">Builder Coding</button>
+      <button class="secondary" onclick="setSim('REVIEWER','REVIEWING','Audit log & handoff...')">Reviewer Audit</button>
+      <button class="secondary" onclick="setSim('REVIEWER','PLANNING','Bikin To-Do di Papan Estafet')">Reviewer Plan</button>
+      <button class="secondary" onclick="setSim('ALL','IDLE','Standby di area kopi')">Semua Idle</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-header">
+      <span>PAPAN ESTAFET (HANDOFF.MD)</span>
+      <span id="lastUpdated">-</span>
+    </div>
+    <div class="board-content">
+      <div class="agent-status">
+        <div class="status-box">
+          <h4><span class="dot" style="background:var(--builder)"></span> Builder (Anggota 1)</h4>
+          <div id="builderText" style="color:#cbd5e1;font-size:12px;">Standby di area kopi</div>
+        </div>
+        <div class="status-box">
+          <h4><span class="dot" style="background:var(--reviewer)"></span> Reviewer (Anggota 2)</h4>
+          <div id="reviewerText" style="color:#cbd5e1;font-size:12px;">Standby di area kopi</div>
+        </div>
+      </div>
+      <pre id="handoffRaw">Klik tombol "Hubungkan HANDOFF.md (Auto-Sync)" di pojok kanan atas lalu pilih file:
+C:\Users\ajaz\Desktop\hermes-memories\HANDOFF.md
+
+Setelah dipilih sekali, browser otomatis membaca perubahan setiap 2 detik saat tim Anda bekerja di Discord!</pre>
+    </div>
+  </div>
+</main>
+
+<script>
+const canvas = document.getElementById('officeCanvas');
+const ctx = canvas.getContext('2d');
+let fileHandle = null;
+
+const zones = {
+  BUILDER_DESK: { x: 170, y: 150, w: 150, h: 85, label: '💻 Meja Builder (.NET)', color: '#1e3a5f' },
+  REVIEWER_DESK: { x: 460, y: 150, w: 150, h: 85, label: '🔍 Meja Reviewer (Audit)', color: '#4a1d3f' },
+  HANDOFF_BOARD: { x: 325, y: 55, w: 130, h: 55, label: '📋 Papan Estafet', color: '#1e293b' },
+  COFFEE_LOUNGE: { x: 315, y: 340, w: 160, h: 85, label: '☕ Area Kopi (Idle)', color: '#292524' }
+};
+
+const agents = {
+  builder: { name: 'Builder', color: '#38bdf8', x: 355, y: 375, tx: 355, ty: 375, state: 'IDLE', task: 'Standby di area kopi', bob: 0 },
+  reviewer: { name: 'Reviewer', color: '#f472b6', x: 430, y: 375, tx: 430, ty: 375, state: 'IDLE', task: 'Standby di area kopi', bob: 1.5 }
+};
+
+function updateTargets() {
+  if (agents.builder.state === 'CODING' || agents.builder.state === 'TERMINAL') {
+    agents.builder.tx = 245; agents.builder.ty = 215;
+  } else {
+    agents.builder.tx = 355; agents.builder.ty = 375;
+  }
+
+  if (agents.reviewer.state === 'REVIEWING') {
+    agents.reviewer.tx = 535; agents.reviewer.ty = 215;
+  } else if (agents.reviewer.state === 'PLANNING') {
+    agents.reviewer.tx = 390; agents.reviewer.ty = 125;
+  } else {
+    agents.reviewer.tx = 435; agents.reviewer.ty = 375;
+  }
+}
+
+function setSim(who, state, task) {
+  if (who === 'ALL') {
+    agents.builder.state = 'IDLE'; agents.builder.task = task;
+    agents.reviewer.state = 'IDLE'; agents.reviewer.task = task;
+  } else if (who === 'BUILDER') {
+    agents.builder.state = state; agents.builder.task = task;
+  } else {
+    agents.reviewer.state = state; agents.reviewer.task = task;
+  }
+  document.getElementById('builderText').textContent = `[${agents.builder.state}] ${agents.builder.task}`;
+  document.getElementById('reviewerText').textContent = `[${agents.reviewer.state}] ${agents.reviewer.task}`;
+  updateTargets();
+}
+
+function drawRoundedRect(x, y, w, h, r, fill, stroke) {
+  ctx.beginPath();
+  ctx.roundRect(x, y, w, h, r);
+  ctx.fillStyle = fill; ctx.fill();
+  if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = 2; ctx.stroke(); }
+}
+
+function drawAgent(a, time) {
+  const dx = a.tx - a.x;
+  const dy = a.ty - a.y;
+  const dist = Math.hypot(dx, dy);
+  if (dist > 1.5) {
+    a.x += (dx / dist) * 2.4;
+    a.y += (dy / dist) * 2.4;
+  }
+  const bounce = dist > 1.5 ? Math.sin(time * 0.018 + a.bob) * 4 : Math.sin(time * 0.005 + a.bob) * 1.5;
+
+  // Shadow
+  ctx.fillStyle = 'rgba(0,0,0,0.35)';
+  ctx.beginPath(); ctx.ellipse(a.x, a.y + 18, 14, 6, 0, 0, Math.PI * 2); ctx.fill();
+
+  // Body
+  drawRoundedRect(a.x - 13, a.y - 12 + bounce, 26, 28, 8, a.color, '#0f172a');
+  // Eyes
+  ctx.fillStyle = '#0f172a';
+  ctx.fillRect(a.x - 6, a.y - 4 + bounce, 4, 4);
+  ctx.fillRect(a.x + 3, a.y - 4 + bounce, 4, 4);
+
+  // Name tag
+  ctx.font = 'bold 11px Segoe UI';
+  ctx.textAlign = 'center';
+  ctx.fillStyle = '#f8fafc';
+  ctx.fillText(a.name, a.x, a.y + 32);
+
+  // Speech bubble
+  const text = `${a.state}: ${a.task.slice(0, 32)}${a.task.length > 32 ? '...' : ''}`;
+  ctx.font = '11px Segoe UI';
+  const tw = ctx.measureText(text).width + 16;
+  drawRoundedRect(a.x - tw / 2, a.y - 44 + bounce, tw, 22, 6, '#0f172a', a.color);
+  ctx.fillStyle = '#f8fafc';
+  ctx.fillText(text, a.x, a.y - 29 + bounce);
+}
+
+function render(time) {
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+  // Floor grid
+  ctx.strokeStyle = 'rgba(148,163,184,0.06)';
+  ctx.lineWidth = 1;
+  for (let x = 0; x < canvas.width; x += 40) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, canvas.height); ctx.stroke(); }
+  for (let y = 0; y < canvas.height; y += 40) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(canvas.width, y); ctx.stroke(); }
+
+  // Draw zones
+  Object.values(zones).forEach(z => {
+    drawRoundedRect(z.x, z.y, z.w, z.h, 10, z.color, '#334155');
+    ctx.fillStyle = '#cbd5e1';
+    ctx.font = 'bold 12px Segoe UI';
+    ctx.textAlign = 'center';
+    ctx.fillText(z.label, z.x + z.w / 2, z.y + 22);
+  });
+
+  drawAgent(agents.builder, time);
+  drawAgent(agents.reviewer, time);
+  requestAnimationFrame(render);
+}
+requestAnimationFrame(render);
+
+function parseHandoff(md) {
+  document.getElementById('handoffRaw').textContent = md;
+  const getVal = (key) => {
+    const m = md.match(new RegExp(`-\\s*${key}:\\s*(.+)`));
+    return m ? m[1].trim() : null;
+  };
+  const bState = getVal('BUILDER_STATE');
+  const bTask = getVal('BUILDER_TASK');
+  const rState = getVal('REVIEWER_STATE');
+  const rTask = getVal('REVIEWER_TASK');
+  const updated = getVal('LAST_UPDATED');
+
+  if (bState) agents.builder.state = bState.toUpperCase();
+  if (bTask) agents.builder.task = bTask;
+  if (rState) agents.reviewer.state = rState.toUpperCase();
+  if (rTask) agents.reviewer.task = rTask;
+  if (updated) document.getElementById('lastUpdated').textContent = `Update: ${updated}`;
+
+  document.getElementById('builderText').textContent = `[${agents.builder.state}] ${agents.builder.task}`;
+  document.getElementById('reviewerText').textContent = `[${agents.reviewer.state}] ${agents.reviewer.task}`;
+  updateTargets();
+}
+
+async function fetchGithub() {
+  try {
+    const res = await fetch('=' + Date.now());
+    if (res.ok) parseHandoff(await res.text());
+  } catch (e) { console.error(e); }
+}
+fetchGithub();
+setInterval(fetchGithub, 5000);
+    const badge = document.getElementById('syncBadge');
+    badge.textContent = '🟢 Live Sync Aktif (Setiap 2 detik)';
+    const poll = async () => {
+      if (!fileHandle) return;
+      const file = await fileHandle.getFile();
+      const text = await file.text();
+      parseHandoff(text);
+    };
+    await poll();
+    setInterval(poll, 2000);
+  } catch (e) { console.log('File picker dibatalkan', e); }
+});
+
+setInterval(() => {
+  document.getElementById('clockText').textContent = new Date().toLocaleTimeString('id-ID');
+}, 1000);
+</script>
+</body>
+</html>
+
